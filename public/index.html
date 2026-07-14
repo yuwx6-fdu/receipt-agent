@@ -1,0 +1,880 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>批量收据处理管家</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+  </head>
+  <body class="min-h-screen bg-slate-100 text-slate-950">
+    <div class="mx-auto flex min-h-screen max-w-[1760px] flex-col px-4 py-5 sm:px-6 lg:px-8">
+      <header class="mb-5 flex flex-col gap-4 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <p class="text-xs font-semibold tracking-[0.24em] text-teal-700">AI 税务收据助手</p>
+          <h1 class="mt-1 text-2xl font-semibold tracking-tight sm:text-3xl">批量收据处理管家</h1>
+          <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-600">
+            面向自由职业者、个体户和零工经济者：先收进原件，自动识别日期、金额、币种和税务分类，再按需复核、筛选和下载资料。
+          </p>
+        </div>
+        <div class="grid grid-cols-3 gap-2 rounded-xl bg-slate-50 p-2 text-center text-xs text-slate-500">
+          <div class="rounded-lg bg-white px-3 py-2 shadow-sm"><strong id="metricStaged" class="block text-lg text-slate-950">0</strong>待识别</div>
+          <div class="rounded-lg bg-white px-3 py-2 shadow-sm"><strong id="metricDone" class="block text-lg text-slate-950">0</strong>已识别</div>
+          <div class="rounded-lg bg-white px-3 py-2 shadow-sm"><strong id="metricDeductible" class="block text-lg text-slate-950">约 ¥0.00</strong>可抵扣</div>
+        </div>
+      </header>
+
+      <nav class="mb-5 flex gap-2 rounded-2xl border border-slate-200 bg-white p-2 shadow-sm">
+        <button id="workspaceTab" class="flex-1 rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white">识别工作台</button>
+        <button id="documentsTab" class="flex-1 rounded-xl px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50">所有文档</button>
+      </nav>
+
+      <main id="workspaceView" class="grid flex-1 gap-5 lg:grid-cols-[420px_minmax(0,1fr)]">
+        <aside class="space-y-5">
+          <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div class="mb-4 flex items-start justify-between gap-3">
+              <div>
+                <p class="text-xs font-semibold text-teal-700">步骤 1</p>
+                <h2 class="text-lg font-semibold">多渠道摄入与预筛选</h2>
+              </div>
+              <span class="rounded-full bg-teal-50 px-2.5 py-1 text-xs font-medium text-teal-700">摄入</span>
+            </div>
+
+            <input id="fileInput" class="hidden" type="file" multiple accept=".jpg,.jpeg,.png,.pdf,image/*,application/pdf" />
+            <input id="folderInput" class="hidden" type="file" multiple webkitdirectory directory />
+
+            <div class="grid gap-2">
+              <button id="uploadBtn" class="rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">上传文件</button>
+              <button id="folderBtn" class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">本地文件夹智能识别</button>
+              <button id="cameraBtn" class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-800 hover:bg-slate-50">摄像头扫描</button>
+            </div>
+
+            <div id="cameraPanel" class="mt-4 hidden rounded-xl border border-slate-200 bg-slate-950 p-3">
+              <video id="cameraVideo" class="aspect-video w-full rounded-lg bg-black object-cover" autoplay playsinline></video>
+              <canvas id="cameraCanvas" class="hidden"></canvas>
+              <div class="mt-3 flex gap-2">
+                <button id="captureBtn" class="flex-1 rounded-lg bg-teal-500 px-3 py-2 text-sm font-semibold text-white hover:bg-teal-400">拍照</button>
+                <button id="closeCameraBtn" class="rounded-lg bg-white/10 px-3 py-2 text-sm font-semibold text-white hover:bg-white/20">关闭</button>
+              </div>
+            </div>
+
+            <div id="dropZone" class="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-5 text-center text-sm text-slate-500">
+              也可以把图片或 PDF 拖到这里
+            </div>
+            <div id="ingestNotice" class="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-sm text-slate-600">文件夹导入会先过滤掉非图片和非 PDF 文件。</div>
+          </section>
+
+          <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div class="mb-3 flex items-center justify-between gap-3">
+              <div>
+                <p class="text-xs font-semibold text-teal-700">预备队列</p>
+                <h2 class="text-lg font-semibold">待识别文件</h2>
+              </div>
+              <button id="toggleAllBtn" class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">取消全选</button>
+            </div>
+            <div id="stagingList" class="max-h-[420px] space-y-2 overflow-auto pr-1"></div>
+            <button id="processBtn" class="mt-4 w-full rounded-xl bg-teal-600 px-4 py-3 text-sm font-semibold text-white shadow-sm hover:bg-teal-500 disabled:cursor-not-allowed disabled:bg-slate-300">
+              开始识别选中的 0 个文件
+            </button>
+          </section>
+        </aside>
+
+        <section class="space-y-5">
+          <section class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <div class="mb-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <p class="text-xs font-semibold text-teal-700">步骤 2</p>
+                <h2 class="text-lg font-semibold">真实 OCR 队列处理</h2>
+              </div>
+              <span id="connectionState" class="rounded-full bg-slate-100 px-3 py-1.5 text-xs font-medium text-slate-600">正在检查 TextIn 连接</span>
+            </div>
+            <div class="h-2 overflow-hidden rounded-full bg-slate-100"><div id="progressBar" class="h-full w-0 rounded-full bg-teal-500 transition-all"></div></div>
+            <div id="progressText" class="mt-3 text-sm text-slate-600">等待开始识别。</div>
+          </section>
+
+          <section class="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div class="border-b border-slate-200 p-4">
+              <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p class="text-xs font-semibold text-teal-700">步骤 3</p>
+                  <h2 class="text-lg font-semibold">最近一批识别结果</h2>
+                </div>
+                <div class="flex gap-2">
+                  <select id="categoryFilter" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700"><option value="All">全部税务分类</option></select>
+                  <select id="statusFilter" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700">
+                    <option value="All">全部结果</option>
+                    <option value="personal">含个人消费</option>
+                    <option value="failed">识别失败</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+            <div class="border-b border-slate-100 px-4 py-3 text-sm text-slate-500">
+              识别完成后会自动保存到所有文档；点击复核可以修正日期、金额、币种、税务分类或文件夹。
+            </div>
+            <div id="resultList" class="min-h-[420px] space-y-3 p-4"></div>
+          </section>
+        </section>
+      </main>
+
+      <section id="documentsView" class="hidden flex-1 rounded-2xl border border-slate-200 bg-white shadow-sm">
+        <div class="border-b border-slate-200 p-4">
+          <div class="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <p class="text-xs font-semibold text-teal-700">文档库</p>
+              <h2 class="text-xl font-semibold">所有文档</h2>
+              <p class="mt-1 text-sm text-slate-500">识别成功的收据会自动保存到这里，后续可以按月份、分类、标签、文件夹筛选和打包下载。</p>
+            </div>
+            <div class="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+              <input id="docsSearch" class="rounded-lg border border-slate-200 px-3 py-2 text-sm" placeholder="搜索商户/文件名" />
+              <select id="docsMonthFilter" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><option value="All">全部月份</option></select>
+              <select id="docsCategoryFilter" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><option value="All">全部税务分类</option></select>
+              <select id="docsTagFilter" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><option value="All">全部标签</option></select>
+              <select id="docsFolderFilter" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm"><option value="All">全部文件夹</option></select>
+            </div>
+          </div>
+        </div>
+        <div class="p-4">
+          <div id="documentsList" class="space-y-3"></div>
+        </div>
+      </section>
+    </div>
+
+    <footer class="sticky bottom-0 z-20 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-10px_30px_rgba(15,23,42,0.08)] backdrop-blur">
+      <div class="mx-auto flex max-w-[1760px] flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div class="min-w-0 text-sm text-slate-600">
+          <div>
+            已选中 <strong id="footerCount" class="text-slate-950">0</strong> 张收据，合计可抵扣金额：
+            <select id="summaryCurrencySelect" class="mx-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700">
+              <option value="CNY">折算人民币</option>
+              <option value="USD">折算美元</option>
+              <option value="IDR">折算印尼盾</option>
+              <option value="CAD">折算加元</option>
+              <option value="EUR">折算欧元</option>
+              <option value="GBP">折算英镑</option>
+              <option value="JPY">折算日元</option>
+            </select>
+            <strong id="footerAmount" class="text-xl text-slate-950">约 ¥0.00</strong>
+          </div>
+          <p id="docsSelectedSummary" class="mt-1 text-xs text-slate-500">当前没有可打包文档。</p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button id="packageBtn" class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:bg-slate-100">原件及账单打包下载</button>
+          <button id="docsExportBtn" class="rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800 disabled:bg-slate-300">下载账单表格</button>
+        </div>
+      </div>
+    </footer>
+
+    <div id="reviewModal" class="fixed inset-0 z-40 hidden bg-slate-950/50 p-4 backdrop-blur-sm">
+      <div class="mx-auto grid max-h-[94vh] w-[98vw] max-w-[1700px] overflow-hidden rounded-2xl bg-white shadow-2xl lg:grid-cols-[minmax(0,1fr)_520px]">
+        <section class="min-h-[360px] bg-slate-100 p-4">
+          <div class="mb-3 flex items-center justify-between gap-3">
+            <h3 class="text-base font-semibold">原文件预览</h3>
+            <button id="downloadOriginalBtn" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">下载原文件</button>
+          </div>
+          <div id="originalPreview" class="grid h-[78vh] place-items-center overflow-auto rounded-xl border border-slate-200 bg-white text-sm text-slate-500"></div>
+        </section>
+        <section class="overflow-auto p-5">
+          <div class="mb-4 flex items-start justify-between gap-3">
+            <div>
+              <p class="text-xs font-semibold text-teal-700">复核</p>
+              <h3 id="reviewTitle" class="text-xl font-semibold">校验识别结果</h3>
+            </div>
+            <button id="closeReviewBtn" class="rounded-lg bg-slate-100 px-3 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-200">关闭</button>
+          </div>
+          <form id="reviewForm" class="grid gap-3">
+            <label class="grid gap-1 text-sm font-medium text-slate-700">商户<input name="merchant" class="rounded-lg border border-slate-200 px-3 py-2 text-slate-950" /></label>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="grid gap-1 text-sm font-medium text-slate-700">日期<input name="date" class="rounded-lg border border-slate-200 px-3 py-2 text-slate-950" placeholder="YYYY-MM-DD" /></label>
+              <label class="grid gap-1 text-sm font-medium text-slate-700">币种<select name="currency" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-slate-950">
+                <option value="CNY">人民币 CNY</option><option value="USD">美元 USD</option><option value="IDR">印尼盾 IDR</option><option value="CAD">加元 CAD</option><option value="EUR">欧元 EUR</option><option value="GBP">英镑 GBP</option><option value="JPY">日元 JPY</option>
+              </select></label>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="grid gap-1 text-sm font-medium text-slate-700">最终入账金额<input name="finalAmount" class="rounded-lg border border-slate-200 px-3 py-2 text-slate-950" inputmode="decimal" /></label>
+              <label class="grid gap-1 text-sm font-medium text-slate-700">税务分类<select name="tax_category" class="rounded-lg border border-slate-200 bg-white px-3 py-2 text-slate-950"></select></label>
+            </div>
+            <div class="grid gap-3 sm:grid-cols-2">
+              <label class="grid gap-1 text-sm font-medium text-slate-700">文件夹<input name="folder" class="rounded-lg border border-slate-200 px-3 py-2 text-slate-950" placeholder="不确定可以留空" /></label>
+              <label class="grid gap-1 text-sm font-medium text-slate-700">自定义标签<input name="customTags" class="rounded-lg border border-slate-200 px-3 py-2 text-slate-950" placeholder="例如：客户A，设备，Q3" /></label>
+            </div>
+            <div id="businessSection" class="rounded-xl border border-slate-200 p-3">
+              <div class="mb-3 flex flex-col gap-3">
+                <div>
+                  <h4 class="text-sm font-semibold text-slate-800">业务归属</h4>
+                  <p class="mt-1 text-xs text-slate-500">仅当一张票据包含多条不同类目明细时显示。业务类目会计入可抵扣金额，个人消费和待确认不会计入。</p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <button id="markAllBusinessBtn" type="button" class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">全选为当前税务分类</button>
+                  <button id="markAllPersonalBtn" type="button" class="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">全选个人消费</button>
+                </div>
+              </div>
+              <div id="reviewItems" class="grid gap-2"></div>
+            </div>
+            <button class="mt-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white hover:bg-slate-800" type="submit">确认复核结果</button>
+          </form>
+        </section>
+      </div>
+    </div>
+
+    <script>
+      const API_URL = "/api/recognize";
+      const CONFIG_URL = "/api/config";
+      const DEFAULT_CURRENCY = "CNY";
+      const STORAGE_KEY = "ai-tax-receipt-agent.documents.v2";
+      const ORIGINAL_STORAGE_KEY = "ai-tax-receipt-agent.originals.v2";
+      const exchangeRatesToCny = { CNY: 1, USD: 7.25, CAD: 5.3, IDR: 0.00044, EUR: 7.9, GBP: 9.25, JPY: 0.049 };
+      const monthNameMap = {
+        jan: 1, january: 1, januari: 1, feb: 2, february: 2, februari: 2, mar: 3, march: 3, maret: 3, apr: 4, april: 4,
+        may: 5, mei: 5, jun: 6, june: 6, juni: 6, jul: 7, july: 7, juli: 7, aug: 8, august: 8, agustus: 8,
+        sep: 9, sept: 9, september: 9, oct: 10, october: 10, oktober: 10, okt: 10, nov: 11, november: 11, dec: 12, december: 12, desember: 12,
+      };
+      const taxCategories = ["餐饮招待", "差旅住宿", "交通出行", "办公用品", "软件订阅", "通信网络", "居家办公", "专业服务", "个人消费/不可抵扣", "待确认"];
+      const itemCategories = ["餐饮招待", "差旅住宿", "交通出行", "办公用品", "软件订阅", "通信网络", "居家办公", "专业服务", "其他业务", "个人消费", "待确认"];
+      const taxCategoryMap = { "Business Meals": "餐饮招待", "Travel & Lodging": "差旅住宿", "Vehicle & Rideshare": "交通出行", "Office Supplies": "办公用品", "Software & Subscriptions": "软件订阅", "Phone & Internet": "通信网络", "Home Office": "居家办公", "Professional Services": "专业服务", "Personal / Non-deductible": "个人消费/不可抵扣", "Needs Review": "待确认", "餐饮": "餐饮招待", "通信水电": "通信网络", "其他": "待确认" };
+      const sourceMap = { Upload: "本地上传", "Local Folder": "本地文件夹", Camera: "摄像头扫描", "Drag & Drop": "拖拽上传" };
+      const personalKeywords = ["gift", "toy", "games", "movie", "netflix", "spotify", "personal", "kids", "family", "alcohol", "cigarette", "cosmetic", "clothing", "jewelry", "grocery", "snack"];
+      const businessKeywords = ["office", "paper", "printer", "ink", "software", "subscription", "saas", "cloud", "uber", "lyft", "hotel", "airline", "flight", "taxi", "parking", "internet", "phone", "meal", "coffee", "client", "consulting", "legal", "accounting", "shipping", "postage"];
+      const state = { staged: [], results: [], documentSelection: new Set(), activeView: "workspace", reviewingId: null, originalPreviewUrl: "", processing: false, cameraStream: null };
+
+      const els = {
+        workspaceTab: document.querySelector("#workspaceTab"), documentsTab: document.querySelector("#documentsTab"), workspaceView: document.querySelector("#workspaceView"), documentsView: document.querySelector("#documentsView"),
+        fileInput: document.querySelector("#fileInput"), folderInput: document.querySelector("#folderInput"), uploadBtn: document.querySelector("#uploadBtn"), folderBtn: document.querySelector("#folderBtn"), cameraBtn: document.querySelector("#cameraBtn"),
+        cameraPanel: document.querySelector("#cameraPanel"), cameraVideo: document.querySelector("#cameraVideo"), cameraCanvas: document.querySelector("#cameraCanvas"), captureBtn: document.querySelector("#captureBtn"), closeCameraBtn: document.querySelector("#closeCameraBtn"),
+        dropZone: document.querySelector("#dropZone"), ingestNotice: document.querySelector("#ingestNotice"), stagingList: document.querySelector("#stagingList"), toggleAllBtn: document.querySelector("#toggleAllBtn"), processBtn: document.querySelector("#processBtn"),
+        connectionState: document.querySelector("#connectionState"), progressBar: document.querySelector("#progressBar"), progressText: document.querySelector("#progressText"), resultList: document.querySelector("#resultList"),
+        categoryFilter: document.querySelector("#categoryFilter"), statusFilter: document.querySelector("#statusFilter"), summaryCurrencySelect: document.querySelector("#summaryCurrencySelect"), footerCount: document.querySelector("#footerCount"),
+        footerAmount: document.querySelector("#footerAmount"), metricStaged: document.querySelector("#metricStaged"), metricDone: document.querySelector("#metricDone"), metricDeductible: document.querySelector("#metricDeductible"),
+        documentsList: document.querySelector("#documentsList"), docsSearch: document.querySelector("#docsSearch"), docsMonthFilter: document.querySelector("#docsMonthFilter"), docsCategoryFilter: document.querySelector("#docsCategoryFilter"),
+        docsTagFilter: document.querySelector("#docsTagFilter"), docsFolderFilter: document.querySelector("#docsFolderFilter"), docsSelectedSummary: document.querySelector("#docsSelectedSummary"), packageBtn: document.querySelector("#packageBtn"), docsExportBtn: document.querySelector("#docsExportBtn"),
+        reviewModal: document.querySelector("#reviewModal"), reviewTitle: document.querySelector("#reviewTitle"), reviewForm: document.querySelector("#reviewForm"), businessSection: document.querySelector("#businessSection"), reviewItems: document.querySelector("#reviewItems"),
+        originalPreview: document.querySelector("#originalPreview"), closeReviewBtn: document.querySelector("#closeReviewBtn"), downloadOriginalBtn: document.querySelector("#downloadOriginalBtn"), markAllBusinessBtn: document.querySelector("#markAllBusinessBtn"), markAllPersonalBtn: document.querySelector("#markAllPersonalBtn"),
+      };
+
+      init();
+
+      function init() {
+        loadStoredDocuments();
+        bindEvents();
+        checkTextIn();
+        render();
+      }
+
+      function bindEvents() {
+        els.workspaceTab.addEventListener("click", () => setView("workspace"));
+        els.documentsTab.addEventListener("click", () => setView("documents"));
+        els.uploadBtn.addEventListener("click", () => els.fileInput.click());
+        els.folderBtn.addEventListener("click", () => els.folderInput.click());
+        els.fileInput.addEventListener("change", (event) => addFiles(event.target.files, "本地上传"));
+        els.folderInput.addEventListener("change", (event) => addFiles(event.target.files, "本地文件夹"));
+        els.cameraBtn.addEventListener("click", openCamera);
+        els.captureBtn.addEventListener("click", capturePhoto);
+        els.closeCameraBtn.addEventListener("click", closeCamera);
+        els.toggleAllBtn.addEventListener("click", toggleAllStaged);
+        els.processBtn.addEventListener("click", processSelectedQueue);
+        els.categoryFilter.addEventListener("change", renderResults);
+        els.statusFilter.addEventListener("change", renderResults);
+        els.summaryCurrencySelect.addEventListener("change", renderSummary);
+        [els.docsSearch, els.docsMonthFilter, els.docsCategoryFilter, els.docsTagFilter, els.docsFolderFilter].forEach((node) => node.addEventListener(node === els.docsSearch ? "input" : "change", renderDocuments));
+        els.packageBtn.addEventListener("click", createPackage);
+        els.docsExportBtn.addEventListener("click", exportSelectedDocumentsCsv);
+        els.closeReviewBtn.addEventListener("click", closeReview);
+        els.reviewModal.addEventListener("click", (event) => { if (event.target === els.reviewModal) closeReview(); });
+        els.reviewForm.addEventListener("submit", saveReview);
+        els.markAllBusinessBtn.addEventListener("click", markAllAsCurrentTaxCategory);
+        els.markAllPersonalBtn.addEventListener("click", () => setAllItemTypes("个人消费"));
+        els.downloadOriginalBtn.addEventListener("click", () => { if (state.reviewingId) downloadOriginalFile(state.reviewingId); });
+        els.dropZone.addEventListener("dragover", (event) => { event.preventDefault(); els.dropZone.classList.add("border-teal-400", "bg-teal-50"); });
+        els.dropZone.addEventListener("dragleave", () => els.dropZone.classList.remove("border-teal-400", "bg-teal-50"));
+        els.dropZone.addEventListener("drop", (event) => { event.preventDefault(); els.dropZone.classList.remove("border-teal-400", "bg-teal-50"); addFiles(event.dataTransfer.files, "拖拽上传"); });
+      }
+
+      function setView(view) {
+        state.activeView = view;
+        els.workspaceView.classList.toggle("hidden", view !== "workspace");
+        els.documentsView.classList.toggle("hidden", view !== "documents");
+        els.workspaceTab.className = view === "workspace" ? "flex-1 rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white" : "flex-1 rounded-xl px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50";
+        els.documentsTab.className = view === "documents" ? "flex-1 rounded-xl bg-slate-950 px-4 py-3 text-sm font-semibold text-white" : "flex-1 rounded-xl px-4 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50";
+        render();
+      }
+
+      async function checkTextIn() {
+        try {
+          const response = await fetch(CONFIG_URL);
+          const config = await response.json();
+          els.connectionState.textContent = config.hasTextInCredentials ? "TextIn 已连接" : "TextIn 密钥未配置";
+          els.connectionState.className = config.hasTextInCredentials ? "rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700" : "rounded-full bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-700";
+        } catch {
+          els.connectionState.textContent = "本地 API 服务未连接";
+          els.connectionState.className = "rounded-full bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700";
+        }
+      }
+
+      function addFiles(fileList, source) {
+        const incoming = Array.from(fileList || []);
+        const legalFiles = incoming.filter(isAllowedFile);
+        const rejected = incoming.length - legalFiles.length;
+        const records = legalFiles.map((file) => ({
+          id: crypto.randomUUID(), file, source, selected: true, name: file.name || `camera-${Date.now()}.jpg`, type: file.type || guessMimeType(file.name), size: file.size || 0, previewUrl: URL.createObjectURL(file), addedAt: new Date().toISOString(),
+        }));
+        state.staged = [...state.staged, ...records];
+        els.ingestNotice.textContent = rejected ? `已加入 ${records.length} 个合法文件，过滤 ${rejected} 个非图片/PDF 文件。` : `已加入 ${records.length} 个文件，默认全选等待识别。`;
+        els.fileInput.value = "";
+        els.folderInput.value = "";
+        render();
+      }
+
+      function isAllowedFile(file) {
+        const name = String(file.name || "").toLowerCase();
+        return file.type === "application/pdf" || file.type.startsWith("image/") || /\.(pdf|jpg|jpeg|png|webp)$/i.test(name);
+      }
+
+      async function openCamera() {
+        if (!navigator.mediaDevices?.getUserMedia) {
+          els.ingestNotice.textContent = "当前浏览器不支持摄像头调用。";
+          return;
+        }
+        try {
+          state.cameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+          els.cameraVideo.srcObject = state.cameraStream;
+          els.cameraPanel.classList.remove("hidden");
+        } catch (error) {
+          els.ingestNotice.textContent = `摄像头无法打开：${error.message}`;
+        }
+      }
+
+      function closeCamera() {
+        state.cameraStream?.getTracks().forEach((track) => track.stop());
+        state.cameraStream = null;
+        els.cameraVideo.srcObject = null;
+        els.cameraPanel.classList.add("hidden");
+      }
+
+      function capturePhoto() {
+        const video = els.cameraVideo;
+        const canvas = els.cameraCanvas;
+        if (!video.videoWidth || !video.videoHeight) return;
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob((blob) => {
+          if (!blob) return;
+          addFiles([new File([blob], `camera-receipt-${Date.now()}.jpg`, { type: "image/jpeg" })], "摄像头扫描");
+        }, "image/jpeg", 0.92);
+      }
+
+      function toggleAllStaged() {
+        const shouldSelect = state.staged.some((item) => !item.selected);
+        state.staged.forEach((item) => { item.selected = shouldSelect; });
+        render();
+      }
+
+      async function processSelectedQueue() {
+        if (state.processing) return;
+        const selected = state.staged.filter((item) => item.selected);
+        if (!selected.length) return;
+        state.processing = true;
+        setProgress(0, selected.length, "开始识别队列...");
+        render();
+        let done = 0;
+        for (const item of selected) {
+          done += 1;
+          setProgress(done - 1, selected.length, `正在识别 ${done} / ${selected.length}：${item.name}`);
+          try {
+            const base64Data = await fileToBase64(item.file);
+            const parsed = await processReceipt(base64Data, item);
+            const record = buildDocumentRecord(parsed, item, base64Data);
+            state.results.unshift(record);
+            state.documentSelection.add(record.id);
+            saveOriginalFallback(record.id, item, base64Data);
+            state.staged = state.staged.filter((candidate) => candidate.id !== item.id);
+            persistDocuments();
+          } catch (error) {
+            state.results.unshift(failedRecord(item, error));
+            state.staged = state.staged.filter((candidate) => candidate.id !== item.id);
+          }
+          setProgress(done, selected.length, `已完成 ${done} / ${selected.length}`);
+          render();
+        }
+        state.processing = false;
+        setProgress(selected.length, selected.length, `识别完成：${selected.length} 个文件已进入结果校验。`);
+        render();
+      }
+
+      function buildDocumentRecord(parsed, fileRecord, base64Data) {
+        const record = {
+          ...parsed,
+          id: fileRecord.id,
+          fileName: fileRecord.name,
+          fileType: fileRecord.type,
+          source: fileRecord.source,
+          tags: [],
+          customTags: [],
+          folder: "",
+          month: monthKey(parsed.date),
+          savedAt: new Date().toISOString(),
+          reviewedAt: "",
+          selected: true,
+          splitApplied: false,
+          originalAmount: Number(parsed.total_amount || 0),
+          finalAmount: Number(parsed.total_amount || 0),
+          previewUrl: fileRecord.previewUrl,
+          originalBase64: base64Data,
+          error: "",
+        };
+        record.tags = inferTags(record);
+        return record;
+      }
+
+      function failedRecord(item, error) {
+        return { id: item.id, fileName: item.name, source: item.source, selected: false, splitApplied: false, merchant: item.name.replace(/\.[^.]+$/, ""), date: "", total_amount: 0, currency: DEFAULT_CURRENCY, finalAmount: 0, originalAmount: 0, tax_category: "待确认", items: [], previewUrl: item.previewUrl, fileType: item.type, error: friendlyError(error.message), rawError: error.message };
+      }
+
+      async function processReceipt(base64Data, fileRecord) {
+        const response = await fetch(API_URL, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ fileName: fileRecord.name, mimeType: fileRecord.type, base64: base64Data }),
+        });
+        const payload = await parseApiResponse(response);
+        if (!response.ok) throw new Error(payload.error || "TextIn API 调用失败");
+        return normalizeStrictReceiptJson(payload, fileRecord);
+      }
+
+      function normalizeStrictReceiptJson(payload, fileRecord) {
+        const receipt = payload.receipt || payload.data || payload || {};
+        const rawText = [receipt.rawText, collectText(payload.textIn || payload)].filter(Boolean).join("\n");
+        const merchant = cleanText(receipt.merchant) || inferMerchant(rawText) || fileRecord.name.replace(/\.[^.]+$/, "");
+        const date = normalizeDate(receipt.date || receipt.invoiceDate || receipt.invoice_date || receipt.issueDate || receipt.issue_date || receipt.transactionDate || receipt.transaction_date || inferDate(rawText), rawText);
+        const totalAmount = Number(cleanAmount(receipt.total_amount ?? receipt.amount ?? inferAmount(rawText))) || 0;
+        const currency = normalizeCurrency(receipt.currency || inferCurrency(`${receipt.amount || ""}\n${rawText}`));
+        const items = normalizeItems(receipt.items, rawText, totalAmount);
+        return { merchant, date, total_amount: totalAmount, currency, tax_category: normalizeTaxCategory(receipt.tax_category || receipt.taxBucket || receipt.category || receipt.type || inferTaxCategory(`${merchant}\n${rawText}`)), items };
+      }
+
+      function normalizeItems(items, rawText, totalAmount) {
+        if (Array.isArray(items) && items.length) {
+          return items.map((item) => {
+            const name = cleanText(item.name || item.description || "明细");
+            const type = itemBusinessType({ ...item, tax_category: inferTaxCategory(name) });
+            return { name, price: Number(cleanAmount(item.price ?? item.amount ?? 0)) || 0, type, is_business: isBusinessItemType(type) };
+          });
+        }
+        return [{ name: "票据合计", price: totalAmount, type: businessItemCategory(rawText), is_business: !hasPersonalSignal(rawText) }];
+      }
+
+      function render() {
+        renderStaging();
+        renderResults();
+        renderDocuments();
+        renderSummary();
+      }
+
+      function renderStaging() {
+        const selectedCount = state.staged.filter((item) => item.selected).length;
+        els.stagingList.innerHTML = state.staged.length ? state.staged.map(renderStagedItem).join("") : `<div class="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">还没有待识别文件。先上传、导入文件夹或打开摄像头扫描。</div>`;
+        els.processBtn.textContent = `开始识别选中的 ${selectedCount} 个文件`;
+        els.processBtn.disabled = !selectedCount || state.processing;
+        els.toggleAllBtn.textContent = state.staged.some((item) => !item.selected) ? "全选" : "取消全选";
+        els.stagingList.querySelectorAll("[data-stage-check]").forEach((input) => {
+          input.addEventListener("change", () => {
+            const item = state.staged.find((record) => record.id === input.dataset.stageCheck);
+            if (item) item.selected = input.checked;
+            render();
+          });
+        });
+      }
+
+      function renderStagedItem(item) {
+        return `<label class="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 bg-white p-2 hover:bg-slate-50">
+          <input data-stage-check="${escapeHtml(item.id)}" type="checkbox" ${item.selected ? "checked" : ""} class="h-4 w-4 rounded border-slate-300 text-teal-600" />
+          ${filePreview(item, "h-14 w-14 rounded-lg", "text-[11px]")}
+          <span class="min-w-0 flex-1"><strong class="block truncate text-sm">${escapeHtml(item.name)}</strong><span class="block truncate text-xs text-slate-500">${escapeHtml(displaySource(item.source))} · ${formatBytes(item.size)}</span></span>
+        </label>`;
+      }
+
+      function renderResults() {
+        populateCategoryFilter();
+        const filtered = filteredResults();
+        els.resultList.innerHTML = filtered.length ? filtered.map(renderResultCard).join("") : `<div class="flex min-h-[360px] items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">识别结果会出现在这里。每张收据会显示原文件缩略图、识别字段和复核入口。</div>`;
+        els.resultList.querySelectorAll("[data-result-check]").forEach((input) => {
+          input.addEventListener("change", () => {
+            const item = state.results.find((record) => record.id === input.dataset.resultCheck);
+            if (item) item.selected = input.checked;
+            if (item?.selected) state.documentSelection.add(item.id);
+            else state.documentSelection.delete(item.id);
+            persistDocuments();
+            renderSummary();
+            renderDocuments();
+          });
+        });
+        els.resultList.querySelectorAll("[data-review]").forEach((button) => button.addEventListener("click", () => openReview(button.dataset.review)));
+      }
+
+      function renderResultCard(receipt) {
+        const status = documentStatus(receipt);
+        return `<article class="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div class="grid gap-4 md:grid-cols-[32px_176px_minmax(0,1fr)_auto] md:items-center">
+            <input data-result-check="${escapeHtml(receipt.id)}" type="checkbox" ${receipt.selected ? "checked" : ""} ${receipt.error ? "disabled" : ""} class="mt-1 h-5 w-5 rounded border-slate-300 text-teal-600 md:mt-0" />
+            <button data-review="${escapeHtml(receipt.id)}" class="group overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left shadow-sm hover:border-teal-300">${filePreview(receipt, "h-32 w-44", "text-xs")}</button>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2"><h3 class="truncate text-base font-semibold">${escapeHtml(receipt.merchant)}</h3><span class="${statusClass(status)}">${escapeHtml(status)}</span></div>
+              <p class="mt-1 text-sm text-slate-500">${escapeHtml(receipt.date || "日期待确认")} · ${escapeHtml(normalizeTaxCategory(receipt.tax_category))} · ${escapeHtml(receipt.fileName)}</p>
+              <div class="mt-2 flex flex-wrap gap-1.5">${allTags(receipt).slice(0, 4).map((tag) => `<span class="rounded-full bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">${escapeHtml(tag)}</span>`).join("")}</div>
+              ${receipt.error ? `<p class="mt-2 text-sm text-rose-700">识别失败：${escapeHtml(receipt.error)}</p>` : ""}
+            </div>
+            <div class="text-left md:text-right"><p class="text-xs font-semibold uppercase tracking-wide text-slate-400">入账金额</p><p class="text-2xl font-semibold">${money(receipt.finalAmount, receipt.currency)}</p></div>
+          </div>
+          <div class="mt-3 flex justify-end border-t border-slate-100 pt-3"><button data-review="${escapeHtml(receipt.id)}" class="rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800">复核</button></div>
+        </article>`;
+      }
+
+      function renderDocuments() {
+        populateDocumentFilters();
+        const docs = filteredDocuments();
+        els.documentsList.innerHTML = docs.length ? `<div class="overflow-x-auto rounded-2xl border border-slate-200 bg-white">
+          <table class="min-w-[1100px] w-full text-left text-sm">
+            <thead class="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500"><tr><th class="w-14 whitespace-nowrap px-4 py-3">选择</th><th class="px-4 py-3">文档</th><th class="w-28 px-4 py-3">日期</th><th class="w-40 px-4 py-3">税务分类</th><th class="w-40 px-4 py-3">文件夹</th><th class="w-28 px-4 py-3">状态</th><th class="w-36 px-4 py-3 text-right">可抵扣</th><th class="w-64 px-4 py-3 text-right">操作</th></tr></thead>
+            <tbody class="divide-y divide-slate-100">${docs.map(renderDocumentRow).join("")}</tbody>
+          </table>
+        </div>` : `<div class="flex min-h-[360px] items-center justify-center rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-8 text-center text-sm text-slate-500">还没有保存的文档。识别成功后会自动进入这里。</div>`;
+        els.documentsList.querySelectorAll("[data-doc-check]").forEach((input) => input.addEventListener("change", () => { if (input.checked) state.documentSelection.add(input.dataset.docCheck); else state.documentSelection.delete(input.dataset.docCheck); syncResultSelection(input.dataset.docCheck, input.checked); persistDocuments(); render(); }));
+        els.documentsList.querySelectorAll("[data-review]").forEach((button) => button.addEventListener("click", () => openReview(button.dataset.review)));
+        els.documentsList.querySelectorAll("[data-download-original]").forEach((button) => button.addEventListener("click", () => downloadOriginalFile(button.dataset.downloadOriginal)));
+        els.documentsList.querySelectorAll("[data-delete-doc]").forEach((button) => button.addEventListener("click", () => deleteDocument(button.dataset.deleteDoc)));
+      }
+
+      function renderDocumentRow(receipt) {
+        const selected = state.documentSelection.has(receipt.id);
+        const status = documentStatus(receipt);
+        return `<tr class="align-top hover:bg-slate-50">
+          <td class="px-4 py-4"><input data-doc-check="${escapeHtml(receipt.id)}" type="checkbox" ${selected ? "checked" : ""} class="h-5 w-5 rounded border-slate-300 text-teal-600" /></td>
+          <td class="px-4 py-4"><div class="flex max-w-[460px] gap-3"><button data-review="${escapeHtml(receipt.id)}" class="shrink-0 overflow-hidden rounded-lg border border-slate-200 bg-slate-50 hover:border-teal-300">${filePreview(receipt, "h-24 w-36", "text-xs")}</button><div class="min-w-0"><strong class="block truncate text-sm">${escapeHtml(receipt.merchant || receipt.fileName)}</strong><p class="mt-1 truncate text-xs text-slate-500">${escapeHtml(receipt.fileName)} · ${escapeHtml(displaySource(receipt.source))}</p><div class="mt-2 flex flex-wrap gap-1.5">${allTags(receipt).slice(0, 4).map((tag) => `<span class="rounded-full bg-slate-100 px-2 py-1 text-xs font-medium text-slate-600">${escapeHtml(tag)}</span>`).join("")}</div></div></div></td>
+          <td class="px-4 py-4 text-slate-600">${escapeHtml(receipt.date || "待确认")}</td><td class="px-4 py-4 font-medium text-slate-700">${escapeHtml(normalizeTaxCategory(receipt.tax_category))}</td><td class="px-4 py-4 text-slate-600">${escapeHtml(receipt.folder || "未设置")}</td><td class="px-4 py-4"><span class="${statusClass(status)}">${escapeHtml(status)}</span></td><td class="px-4 py-4 text-right text-base font-semibold">${money(receipt.finalAmount, receipt.currency)}</td>
+          <td class="px-4 py-4"><div class="flex justify-end gap-2"><button data-review="${escapeHtml(receipt.id)}" class="whitespace-nowrap rounded-lg bg-slate-950 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800">复核</button><button data-download-original="${escapeHtml(receipt.id)}" class="whitespace-nowrap rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">下载原文件</button><button data-delete-doc="${escapeHtml(receipt.id)}" class="whitespace-nowrap rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50">删除</button></div></td>
+        </tr>`;
+      }
+
+      function renderSummary() {
+        const docs = selectedDocuments();
+        const categories = new Set(docs.map((item) => item.tax_category).filter(Boolean));
+        els.footerCount.textContent = docs.length;
+        els.footerAmount.textContent = moneySummary(docs);
+        els.metricStaged.textContent = state.staged.length;
+        els.metricDone.textContent = savedDocuments().length;
+        els.metricDeductible.textContent = nativeMoneySummary(savedDocuments());
+        els.docsSelectedSummary.textContent = docs.length ? `可打包 ${docs.length} 张，包含账单表格和可读取到的原文件；合计金额按演示汇率约算，覆盖 ${categories.size} 个税务分类。` : "当前没有可打包文档。";
+        els.packageBtn.disabled = !docs.length;
+        els.docsExportBtn.disabled = !docs.length;
+      }
+
+      function populateCategoryFilter() {
+        const current = els.categoryFilter.value;
+        const options = ["All", ...new Set(state.results.map((item) => normalizeTaxCategory(item.tax_category)).filter(Boolean))];
+        els.categoryFilter.innerHTML = options.map((option) => `<option value="${escapeHtml(option)}">${escapeHtml(option === "All" ? "全部税务分类" : option)}</option>`).join("");
+        els.categoryFilter.value = options.includes(current) ? current : "All";
+      }
+
+      function filteredResults() {
+        const category = els.categoryFilter.value;
+        const status = els.statusFilter.value;
+        return state.results.filter((receipt) => {
+          const categoryMatch = category === "All" || normalizeTaxCategory(receipt.tax_category) === category;
+          const statusMatch = status === "All" || (status === "personal" && receipt.items.some((item) => !isBusinessItemType(itemBusinessType(item)))) || (status === "failed" && receipt.error);
+          return categoryMatch && statusMatch;
+        });
+      }
+
+      function populateDocumentFilters() {
+        const docs = savedDocuments();
+        setSelectOptions(els.docsMonthFilter, ["All", ...new Set(docs.map((item) => item.month).filter(Boolean))], "全部月份");
+        setSelectOptions(els.docsCategoryFilter, ["All", ...new Set(docs.map((item) => normalizeTaxCategory(item.tax_category)).filter(Boolean))], "全部税务分类");
+        setSelectOptions(els.docsTagFilter, ["All", ...new Set(docs.flatMap((item) => allTags(item)).filter(Boolean))], "全部标签");
+        setSelectOptions(els.docsFolderFilter, ["All", ...new Set(docs.map((item) => cleanText(item.folder)).filter(Boolean))], "全部文件夹");
+      }
+
+      function setSelectOptions(select, options, allLabel) {
+        const current = select.value;
+        select.innerHTML = options.map((option) => `<option value="${escapeHtml(option)}">${escapeHtml(option === "All" ? allLabel : option)}</option>`).join("");
+        select.value = options.includes(current) ? current : "All";
+      }
+
+      function filteredDocuments() {
+        const query = cleanText(els.docsSearch.value).toLowerCase();
+        const month = els.docsMonthFilter.value;
+        const category = els.docsCategoryFilter.value;
+        const tag = els.docsTagFilter.value;
+        const folder = els.docsFolderFilter.value;
+        return savedDocuments().filter((receipt) => {
+          const receiptFolder = cleanText(receipt.folder);
+          const queryText = `${receipt.merchant || ""} ${receipt.fileName || ""} ${normalizeTaxCategory(receipt.tax_category)} ${allTags(receipt).join(" ")} ${receiptFolder}`.toLowerCase();
+          return (!query || queryText.includes(query)) && (month === "All" || receipt.month === month) && (category === "All" || normalizeTaxCategory(receipt.tax_category) === category) && (tag === "All" || allTags(receipt).includes(tag)) && (folder === "All" || receiptFolder === folder);
+        });
+      }
+
+      async function openReview(id) {
+        const receipt = state.results.find((item) => item.id === id);
+        if (!receipt) return;
+        state.reviewingId = id;
+        if (state.originalPreviewUrl) URL.revokeObjectURL(state.originalPreviewUrl);
+        state.originalPreviewUrl = "";
+        els.reviewTitle.textContent = receipt.merchant || receipt.fileName || "校验识别结果";
+        els.reviewForm.elements.merchant.value = receipt.merchant || "";
+        els.reviewForm.elements.date.value = receipt.date || "";
+        els.reviewForm.elements.currency.value = receipt.currency || DEFAULT_CURRENCY;
+        els.reviewForm.elements.finalAmount.value = String(receipt.finalAmount ?? receipt.total_amount ?? 0);
+        els.reviewForm.elements.folder.value = receipt.folder || "";
+        els.reviewForm.elements.customTags.value = (receipt.customTags || []).join("，");
+        const categoryOptions = [...new Set([normalizeTaxCategory(receipt.tax_category), ...taxCategories])];
+        els.reviewForm.elements.tax_category.innerHTML = categoryOptions.map((category) => `<option value="${escapeHtml(category)}">${escapeHtml(category)}</option>`).join("");
+        els.reviewForm.elements.tax_category.value = normalizeTaxCategory(receipt.tax_category);
+        const showBusinessSection = shouldShowBusinessSection(receipt);
+        els.businessSection.classList.toggle("hidden", !showBusinessSection);
+        els.reviewItems.innerHTML = showBusinessSection ? receipt.items.map((item, index) => `<label class="grid gap-3 rounded-lg bg-slate-50 px-3 py-2 text-sm sm:grid-cols-[minmax(0,1fr)_136px] sm:items-center"><span class="min-w-0"><strong class="block truncate text-slate-800">${escapeHtml(item.name || `明细 ${index + 1}`)}</strong><span class="text-xs text-slate-500">${money(item.price, receipt.currency)}</span></span><select data-item-type="${index}" class="rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs font-semibold text-slate-700">${itemCategories.map((type) => `<option value="${type}" ${itemBusinessType(item) === type ? "selected" : ""}>${type}</option>`).join("")}</select></label>`).join("") : "";
+        renderOriginalPreview(receipt);
+        els.reviewModal.classList.remove("hidden");
+        els.reviewModal.classList.add("grid");
+      }
+
+      function renderOriginalPreview(receipt) {
+        els.originalPreview.innerHTML = filePreview(receipt, "max-h-full max-w-full", "text-sm");
+      }
+
+      function closeReview() {
+        els.reviewModal.classList.add("hidden");
+        els.reviewModal.classList.remove("grid");
+        state.reviewingId = null;
+      }
+
+      function saveReview(event) {
+        event.preventDefault();
+        const receipt = state.results.find((item) => item.id === state.reviewingId);
+        if (!receipt) return;
+        receipt.merchant = cleanText(els.reviewForm.elements.merchant.value) || receipt.merchant;
+        receipt.date = normalizeDate(els.reviewForm.elements.date.value);
+        receipt.currency = normalizeCurrency(els.reviewForm.elements.currency.value);
+        receipt.tax_category = els.reviewForm.elements.tax_category.value || "待确认";
+        receipt.month = monthKey(receipt.date);
+        receipt.folder = cleanText(els.reviewForm.elements.folder.value);
+        receipt.customTags = splitTags(els.reviewForm.elements.customTags.value);
+        const manualAmount = roundMoney(cleanAmount(els.reviewForm.elements.finalAmount.value));
+        if (!els.businessSection.classList.contains("hidden")) {
+          receipt.items = (receipt.items || []).map((item, index) => ({ ...item, type: els.reviewItems.querySelector(`[data-item-type="${index}"]`)?.value || itemBusinessType(item), is_business: isBusinessItemType(els.reviewItems.querySelector(`[data-item-type="${index}"]`)?.value || itemBusinessType(item)) }));
+          receipt.finalAmount = roundMoney(receipt.items.reduce((sum, item) => (isBusinessItemType(itemBusinessType(item)) ? sum + Number(item.price || 0) : sum), 0));
+        } else {
+          receipt.finalAmount = manualAmount;
+        }
+        receipt.total_amount = receipt.total_amount || manualAmount || receipt.finalAmount;
+        receipt.splitApplied = (receipt.items || []).some((item) => !isBusinessItemType(itemBusinessType(item)));
+        receipt.reviewedAt = new Date().toISOString();
+        receipt.tags = inferTags(receipt);
+        persistDocuments();
+        render();
+        closeReview();
+      }
+
+      function setAllItemTypes(type) { els.reviewItems.querySelectorAll("[data-item-type]").forEach((select) => { select.value = type; }); }
+      function markAllAsCurrentTaxCategory() {
+        const category = normalizeTaxCategory(els.reviewForm.elements.tax_category.value);
+        setAllItemTypes(category === "待确认" || category === "个人消费/不可抵扣" ? "其他业务" : category);
+      }
+
+      function savedDocuments() { return state.results.filter((item) => !item.error); }
+      function selectedDocuments() { return savedDocuments().filter((item) => state.documentSelection.has(item.id)); }
+      function syncResultSelection(id, selected) { const result = state.results.find((item) => item.id === id); if (result) result.selected = selected; }
+
+      function loadStoredDocuments() {
+        try {
+          const stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+          state.results = stored.map((item) => ({ ...item, currency: item.currency || DEFAULT_CURRENCY, tax_category: normalizeTaxCategory(item.tax_category), customTags: splitTags(item.customTags || []), folder: cleanText(item.folder), selected: item.selected !== false, previewUrl: item.previewUrl || dataUrlFromOriginal(item), tags: item.tags || [] }));
+          state.documentSelection = new Set(state.results.filter((item) => item.selected && !item.error).map((item) => item.id));
+        } catch { state.results = []; state.documentSelection = new Set(); }
+      }
+
+      function persistDocuments() {
+        const serializable = state.results.filter((item) => !item.error).map((item) => ({ ...item, previewUrl: item.originalBase64 ? "" : item.previewUrl, selected: state.documentSelection.has(item.id), tags: inferTags(item) }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
+      }
+
+      function saveOriginalFallback(id, fileRecord, base64) {
+        try {
+          const originals = JSON.parse(localStorage.getItem(ORIGINAL_STORAGE_KEY) || "{}");
+          if (base64 && base64.length < 3_500_000) originals[id] = { name: fileRecord.name, type: fileRecord.type, base64 };
+          localStorage.setItem(ORIGINAL_STORAGE_KEY, JSON.stringify(originals));
+        } catch {}
+      }
+
+      function dataUrlFromOriginal(item) {
+        try {
+          const original = JSON.parse(localStorage.getItem(ORIGINAL_STORAGE_KEY) || "{}")[item.id];
+          return original?.base64 ? `data:${original.type || item.fileType || "application/octet-stream"};base64,${original.base64}` : "";
+        } catch { return ""; }
+      }
+
+      function downloadOriginalFile(id) {
+        const receipt = state.results.find((item) => item.id === id);
+        if (!receipt) return;
+        const url = receipt.previewUrl || dataUrlFromOriginal(receipt);
+        if (!url) return alert("没有找到这张收据的原文件。");
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = receipt.fileName || "receipt-original";
+        link.click();
+      }
+
+      function deleteDocument(id) {
+        const receipt = state.results.find((item) => item.id === id);
+        if (!receipt) return;
+        if (!confirm(`确定删除「${receipt.merchant || receipt.fileName || "这张文档"}」吗？`)) return;
+        state.results = state.results.filter((item) => item.id !== id);
+        state.documentSelection.delete(id);
+        try { const originals = JSON.parse(localStorage.getItem(ORIGINAL_STORAGE_KEY) || "{}"); delete originals[id]; localStorage.setItem(ORIGINAL_STORAGE_KEY, JSON.stringify(originals)); } catch {}
+        persistDocuments();
+        render();
+      }
+
+      function exportSelectedDocumentsCsv() {
+        const docs = selectedDocuments();
+        if (!docs.length) return;
+        download(`票据清单-${new Date().toISOString().slice(0, 10)}.csv`, documentsToCsv(docs), "text/csv;charset=utf-8");
+      }
+
+      async function createPackage() {
+        const docs = selectedDocuments();
+        if (!docs.length) return;
+        const originals = JSON.parse(localStorage.getItem(ORIGINAL_STORAGE_KEY) || "{}");
+        const files = [{ name: "票据清单.csv", bytes: new TextEncoder().encode(documentsToCsv(docs)) }];
+        const manifest = [];
+        for (const receipt of docs) {
+          const original = originals[receipt.id] || {};
+          const base64 = original.base64 || receipt.originalBase64 || "";
+          manifest.push({ 商户: receipt.merchant, 日期: receipt.date, 金额: receipt.finalAmount, 币种: receipt.currency, 分类: normalizeTaxCategory(receipt.tax_category), 原文件: base64 ? receipt.fileName : "未缓存" });
+          if (base64) files.push({ name: `原件/${safeFileName(receipt.fileName || `${receipt.id}.jpg`)}`, bytes: base64ToBytes(base64) });
+        }
+        files.push({ name: "打包说明.json", bytes: new TextEncoder().encode(JSON.stringify({ generatedAt: new Date().toISOString(), documents: manifest }, null, 2)) });
+        const zip = createZip(files);
+        downloadBlob(`票据资料包-${new Date().toISOString().slice(0, 10)}.zip`, zip, "application/zip");
+      }
+
+      function documentsToCsv(docs) {
+        const headers = ["商户", "日期", "最终入账金额", "币种", "分类", "标签", "文件夹", "来源", "文件名", "是否排除个人消费"];
+        const rows = docs.map((receipt) => [receipt.merchant, receipt.date, roundMoney(receipt.finalAmount), receipt.currency || DEFAULT_CURRENCY, normalizeTaxCategory(receipt.tax_category), allTags(receipt).join("; "), receipt.folder || "", displaySource(receipt.source), receipt.fileName, receipt.splitApplied ? "是" : "否"]);
+        return [headers, ...rows].map((row) => row.map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+      }
+
+      function setProgress(done, total, text) { els.progressBar.style.width = `${total ? Math.round((done / total) * 100) : 0}%`; els.progressText.textContent = text; }
+      function filePreview(item, sizeClass, textClass) {
+        const isPdf = /pdf/i.test(`${item.fileType || item.type || ""} ${item.fileName || item.name || ""}`);
+        const url = item.previewUrl || dataUrlFromOriginal(item);
+        if (!url) return `<div class="grid ${sizeClass} place-items-center rounded-lg border border-slate-200 bg-slate-100 ${textClass} font-semibold text-slate-500">${isPdf ? "PDF" : "文件"}</div>`;
+        if (isPdf) return `<iframe src="${url}#toolbar=0&navpanes=0&scrollbar=0" title="PDF 缩略图" class="pointer-events-none ${sizeClass} rounded-lg border border-slate-200 bg-white"></iframe>`;
+        return `<img src="${url}" alt="原文件缩略图" class="${sizeClass} rounded-lg border border-slate-200 object-cover" />`;
+      }
+
+      function fileToBase64(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(String(reader.result).split(",")[1] || ""); reader.onerror = reject; reader.readAsDataURL(file); }); }
+      async function parseApiResponse(response) { const text = await response.text(); try { return JSON.parse(text || "{}"); } catch { return { error: text || "API 返回了非 JSON 内容" }; } }
+      function collectText(value) { if (value == null) return ""; if (typeof value === "string") return value; if (typeof value === "number") return ""; if (Array.isArray(value)) return value.map((item) => collectText(item)).join("\n"); if (typeof value === "object") return Object.entries(value).filter(([key]) => !["position", "score", "angle", "image", "base64"].includes(key)).map(([, child]) => collectText(child)).join("\n"); return ""; }
+      function inferMerchant(text) { const lines = String(text || "").split(/\n+/).map(cleanText).filter((line) => line.length >= 2 && line.length <= 60); return lines.find((line) => !/receipt|invoice|total|tax|amount|date|tanggal|jumlah|发票|收据|合计|金额|日期/i.test(line)) || ""; }
+      function inferDate(text) { const source = String(text || ""); const monthWords = Object.keys(monthNameMap).join("|"); const labeled = source.match(new RegExp(`(?:开票日期|消费日期|交易日期|日期|tanggal|tgl|fecha|datum|date|time|invoice date|issue date)[^\\dA-Za-z]{0,18}((?:20|19)\\d{2}\\s*[-/.年]?\\s*\\d{1,2}\\s*[-/.月]?\\s*\\d{1,2}日?|\\d{1,2}\\s*[-/.]\\s*\\d{1,2}\\s*[-/.]\\s*(?:20|19)\\d{2}|\\d{1,2}\\s+(?:${monthWords})\\s*,?\\s*(?:20|19)\\d{2}|(?:${monthWords})\\s+\\d{1,2},?\\s+(?:20|19)\\d{2})`, "i")); if (labeled) return normalizeDate(labeled[1], source); const match = source.match(new RegExp(`\\b\\d{1,2}\\s+(?:${monthWords})\\s*,?\\s*(?:20|19)\\d{2}\\b`, "i")) || source.match(new RegExp(`\\b(?:${monthWords})\\s+\\d{1,2},?\\s+(?:20|19)\\d{2}\\b`, "i")) || source.match(/\b((?:20|19)\d{2})\s*[-/.年]\s*(0?[1-9]|1[0-2])\s*[-/.月]\s*(0?[1-9]|[12]\d|3[01])日?\b/) || source.match(/\b((?:20|19)\d{2})(0[1-9]|1[0-2])([0-2]\d|3[01])\b/) || source.match(/\b(0?[1-9]|[12]\d|3[01])\s*[-/.]\s*(0?[1-9]|1[0-2])\s*[-/.]\s*((?:20|19)\d{2})\b/); return match ? normalizeDate(match[0], source) : ""; }
+      function normalizeDate(value, context = "") { const text = String(value || "").trim(); const monthWords = Object.keys(monthNameMap).join("|"); let match = text.match(new RegExp(`(\\d{1,2})\\s+(${monthWords})\\s*,?\\s*((?:20|19)\\d{2})`, "i")); if (match) return `${match[3]}-${String(monthNameMap[match[2].toLowerCase()]).padStart(2, "0")}-${match[1].padStart(2, "0")}`; match = text.match(new RegExp(`(${monthWords})\\s+(\\d{1,2}),?\\s*((?:20|19)\\d{2})`, "i")); if (match) return `${match[3]}-${String(monthNameMap[match[1].toLowerCase()]).padStart(2, "0")}-${match[2].padStart(2, "0")}`; match = text.match(/((?:20|19)\d{2})\s*[-/.年]?\s*(0?[1-9]|1[0-2])\s*[-/.月]?\s*(0?[1-9]|[12]\d|3[01])日?/); if (match) return `${match[1]}-${match[2].padStart(2, "0")}-${match[3].padStart(2, "0")}`; match = text.match(/\b(\d{1,2})\s*[-/.]\s*(\d{1,2})\s*[-/.]\s*((?:20|19)\d{2})\b/); if (match) { const first = Number(match[1]); const second = Number(match[2]); const dayFirst = first > 12 || /rp\.?|idr|rupiah|tanggal|tgl|fecha|datum|印尼/i.test(context || text); const month = dayFirst ? second : first; const day = dayFirst ? first : second; return `${match[3]}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`; } return text.replace(/[/.]/g, "-").slice(0, 10); }
+      function inferAmount(text) { const source = String(text || ""); const amountPattern = /(?:Rp\.?|IDR|[$¥￥€£])?\s?(?:\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d{1,12}(?:[.,]\d{2})?)/gi; const labels = [/total\s*pembayaran/ig, /total\s*bayar/ig, /jumlah\s*(?:bayar|pembayaran|tagihan|total)/ig, /amount\s*due/ig, /balance\s*due/ig, /grand\s*total/ig, /total/ig, /合计|总计|价税合计|总金额|应付|实付|小写/ig]; for (const label of labels) { const m = label.exec(source); if (!m) continue; const nearby = source.slice(m.index, m.index + 240); const amounts = [...nearby.matchAll(amountPattern)].map((x) => x[0]).filter((x) => !/(?:19|20)\d{2}/.test(x)); if (amounts.length) return Math.max(...amounts.map(cleanAmount)); } const amounts = [...source.matchAll(amountPattern)].map((x) => cleanAmount(x[0])).filter(Boolean); return amounts.length ? Math.max(...amounts) : 0; }
+      function inferCurrency(text) { const value = String(text || ""); if (/Rp\.?|IDR|印尼盾|卢比|rupiah/i.test(value)) return "IDR"; if (/CA\$|CAD|C\$/.test(value)) return "CAD"; if (/US\$|USD|\$/.test(value)) return "USD"; if (/RMB|CNY|人民币|￥|¥/.test(value)) return "CNY"; if (/EUR|€/.test(value)) return "EUR"; if (/GBP|£/.test(value)) return "GBP"; if (/JPY|円|日元/.test(value)) return "JPY"; return DEFAULT_CURRENCY; }
+      function normalizeCurrency(value) { const currency = String(value || "").trim().toUpperCase(); if (["CNY", "USD", "CAD", "IDR", "EUR", "GBP", "JPY"].includes(currency)) return currency; return inferCurrency(value); }
+      function inferTaxCategory(text) { const lower = String(text || "").toLowerCase(); if (/uber|lyft|taxi|parking|gas|fuel|rideshare|vehicle|滴滴|打车|停车|汽油/.test(lower)) return "交通出行"; if (/hotel|airline|flight|lodging|travel|train|酒店|住宿|机票|火车|差旅/.test(lower)) return "差旅住宿"; if (/meal|restaurant|coffee|cafe|client|餐饮|咖啡|客户|招待/.test(lower)) return "餐饮招待"; if (/office|paper|printer|ink|supplies|amazon|办公|耗材|打印|采购/.test(lower)) return "办公用品"; if (/software|subscription|saas|cloud|app|apple|adobe|软件|订阅|云服务/.test(lower)) return "软件订阅"; if (/phone|internet|wifi|mobile|电话|网络|宽带|通信/.test(lower)) return "通信网络"; if (/home office|coworking|workspace|rent|水电|电费|居家办公|共享办公|工位/.test(lower)) return "居家办公"; if (/legal|accounting|consulting|professional|律师|会计|咨询|专业服务/.test(lower)) return "专业服务"; if (hasPersonalSignal(lower)) return "个人消费/不可抵扣"; return "待确认"; }
+      function cleanAmount(value) { const text = String(value || "").replace(/[^\d,.-]/g, ""); const match = text.match(/-?\d[\d.,]*/); if (!match) return 0; let amount = match[0]; if (/,\d{1,2}$/.test(amount) && /\.\d{3}/.test(amount)) amount = amount.replace(/\./g, "").replace(",", "."); else if (/^\d{1,3}(?:\.\d{3})+$/.test(amount)) amount = amount.replace(/\./g, ""); else amount = amount.replace(/,/g, ""); return Number(amount) || 0; }
+      function cleanText(value) { return String(value || "").replace(/\s+/g, " ").trim(); }
+      function guessMimeType(name) { const lower = String(name || "").toLowerCase(); if (lower.endsWith(".pdf")) return "application/pdf"; if (lower.endsWith(".png")) return "image/png"; if (lower.endsWith(".webp")) return "image/webp"; return "image/jpeg"; }
+      function formatBytes(bytes) { if (!bytes) return "camera capture"; if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`; return `${(bytes / 1024 / 1024).toFixed(1)} MB`; }
+      function money(value, currency = DEFAULT_CURRENCY) { const normalized = normalizeCurrency(currency); const locale = normalized === "CNY" ? "zh-CN" : normalized === "IDR" ? "id-ID" : "en-US"; return new Intl.NumberFormat(locale, { style: "currency", currency: normalized, currencyDisplay: "narrowSymbol", minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(roundMoney(value)); }
+      function moneySummary(records) { const targetCurrency = normalizeCurrency(els.summaryCurrencySelect?.value || DEFAULT_CURRENCY); const targetRate = exchangeRatesToCny[targetCurrency] || 1; const totalCny = (records || []).reduce((sum, receipt) => sum + Number(receipt.finalAmount || 0) * (exchangeRatesToCny[normalizeCurrency(receipt.currency || DEFAULT_CURRENCY)] || 1), 0); return `约 ${money(totalCny / targetRate, targetCurrency)}`; }
+      function nativeMoneySummary(records) {
+        const groups = (records || []).reduce((map, receipt) => {
+          const currency = normalizeCurrency(receipt.currency || DEFAULT_CURRENCY);
+          map[currency] = (map[currency] || 0) + Number(receipt.finalAmount || 0);
+          return map;
+        }, {});
+        const parts = Object.entries(groups).filter(([, amount]) => amount).map(([currency, amount]) => money(amount, currency));
+        return parts.length ? parts.join(" + ") : money(0, DEFAULT_CURRENCY);
+      }
+      function roundMoney(value) { return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100; }
+      function normalizeTaxCategory(category) { const value = cleanText(category); return taxCategoryMap[value] || (taxCategories.includes(value) ? value : "待确认"); }
+      function displaySource(source) { return sourceMap[source] || source || "本地上传"; }
+      function allTags(receipt) { const tags = new Set([...(receipt.tags || []).map((tag) => taxCategoryMap[tag] || tag), ...splitTags(receipt.customTags)]); if (receipt.reviewedAt) tags.delete("待确认"); return [...tags].filter(Boolean); }
+      function splitTags(value) { const source = Array.isArray(value) ? value.join(",") : String(value || ""); return [...new Set(source.split(/[，,;；\s]+/).map(cleanText).filter(Boolean))]; }
+      function documentStatus(receipt) { if (receipt.error) return "识别失败"; if (receipt.reviewedAt) return "已复核"; if (!receipt.date || !Number(receipt.finalAmount || receipt.total_amount) || normalizeTaxCategory(receipt.tax_category) === "待确认") return "待确认"; return "已识别"; }
+      function statusClass(status) { if (status === "已复核") return "rounded-full bg-emerald-50 px-2 py-1 text-xs font-semibold text-emerald-700"; if (status === "待确认") return "rounded-full bg-amber-50 px-2 py-1 text-xs font-semibold text-amber-700"; if (status === "识别失败") return "rounded-full bg-rose-50 px-2 py-1 text-xs font-semibold text-rose-700"; return "rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-600"; }
+      function inferTags(receipt) { const tags = new Set(); const category = normalizeTaxCategory(receipt.tax_category); if (category !== "待确认") tags.add(category); else tags.add("待确认"); const source = displaySource(receipt.source); if (source) tags.add(source); if ((receipt.items || []).some((item) => !isBusinessItemType(itemBusinessType(item)))) tags.add("混合个人消费"); if (receipt.splitApplied) tags.add("已排除个人消费"); if (Number(receipt.finalAmount || receipt.total_amount || 0) >= 250) tags.add("高金额"); if (!receipt.date) tags.add("缺日期"); return [...tags]; }
+      function monthKey(date) { const text = String(date || ""); return /^\d{4}-\d{2}/.test(text) ? text.slice(0, 7) : "日期待确认"; }
+      function isBusinessItem(name) { const text = String(name || "").toLowerCase(); if (personalKeywords.some((keyword) => text.includes(keyword))) return false; if (businessKeywords.some((keyword) => text.includes(keyword))) return true; return true; }
+      function hasPersonalSignal(text) { const normalized = String(text || "").toLowerCase(); return personalKeywords.some((keyword) => normalized.includes(keyword)); }
+      function businessItemCategory(text) { const category = inferTaxCategory(text); if (category === "个人消费/不可抵扣") return "个人消费"; if (category === "待确认") return "其他业务"; return category; }
+      function itemBusinessType(item) { const rawType = cleanText(item.type || item.business_type || item.category); if (itemCategories.includes(rawType)) return rawType; if (rawType === "业务消费") return normalizeTaxCategory(item.tax_category) !== "待确认" ? normalizeTaxCategory(item.tax_category) : "其他业务"; if (/personal|private|non[-\s]?business|个人|不可抵扣/i.test(rawType)) return "个人消费"; if (/review|unknown|待确认|不确定/i.test(rawType)) return "待确认"; if (item.is_business === false) return "个人消费"; if (item.is_business === true) return normalizeTaxCategory(item.tax_category) !== "待确认" ? normalizeTaxCategory(item.tax_category) : "其他业务"; return "待确认"; }
+      function isBusinessItemType(type) { const value = cleanText(type); return value && value !== "个人消费" && value !== "待确认"; }
+      function shouldShowBusinessSection(receipt) { const items = receipt.items || []; if (items.length <= 1) return false; return new Set(items.map((item) => itemBusinessType(item))).size > 1; }
+      function friendlyError(message) { const text = String(message || ""); if (/failed to fetch|networkerror|load failed/i.test(text)) return "浏览器没有连上识别服务，请确认本地服务正在运行。"; if (/credentials|密钥|401|403|unauthorized|forbidden/i.test(text)) return "TextIn 密钥或接口权限异常。"; if (/limit|too many|429|rate/i.test(text)) return "TextIn 接口限流，请稍后重试。"; return text || "识别失败，请重新上传更清晰的原文件。"; }
+      function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[char])); }
+      function download(fileName, content, type) { downloadBlob(fileName, new Blob([content], { type }), type); }
+      function downloadBlob(fileName, blob, type) { const url = URL.createObjectURL(blob instanceof Blob ? blob : new Blob([blob], { type })); const link = document.createElement("a"); link.href = url; link.download = fileName; link.click(); URL.revokeObjectURL(url); }
+      function safeFileName(name) { return String(name || "receipt").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 120); }
+      function base64ToBytes(base64) {
+        const binary = atob(String(base64 || "").replace(/^data:[^,]+,/, ""));
+        const bytes = new Uint8Array(binary.length);
+        for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+        return bytes;
+      }
+      function createZip(files) {
+        const localParts = [];
+        const centralParts = [];
+        let offset = 0;
+        files.forEach((file) => {
+          const nameBytes = new TextEncoder().encode(file.name);
+          const data = file.bytes instanceof Uint8Array ? file.bytes : new Uint8Array(file.bytes);
+          const crc = crc32(data);
+          const localHeader = zipHeader(0x04034b50, nameBytes, data, crc, offset);
+          localParts.push(localHeader, data);
+          centralParts.push(zipHeader(0x02014b50, nameBytes, data, crc, offset));
+          offset += localHeader.length + data.length;
+        });
+        const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+        const end = new Uint8Array(22);
+        const view = new DataView(end.buffer);
+        view.setUint32(0, 0x06054b50, true);
+        view.setUint16(8, files.length, true);
+        view.setUint16(10, files.length, true);
+        view.setUint32(12, centralSize, true);
+        view.setUint32(16, offset, true);
+        return new Blob([...localParts, ...centralParts, end], { type: "application/zip" });
+      }
+      function zipHeader(signature, nameBytes, data, crc, offset) {
+        const isCentral = signature === 0x02014b50;
+        const header = new Uint8Array((isCentral ? 46 : 30) + nameBytes.length);
+        const view = new DataView(header.buffer);
+        view.setUint32(0, signature, true);
+        if (isCentral) {
+          view.setUint16(4, 20, true); view.setUint16(6, 20, true); view.setUint16(28, nameBytes.length, true);
+          view.setUint32(42, offset, true);
+          header.set(nameBytes, 46);
+        } else {
+          view.setUint16(4, 20, true); view.setUint16(26, nameBytes.length, true);
+          header.set(nameBytes, 30);
+        }
+        const base = isCentral ? 8 : 6;
+        view.setUint16(base, 0, true);
+        view.setUint16(base + 2, 0, true);
+        view.setUint16(base + 4, 0, true);
+        view.setUint16(base + 6, 0, true);
+        view.setUint32(base + 8, crc, true);
+        view.setUint32(base + 12, data.length, true);
+        view.setUint32(base + 16, data.length, true);
+        return header;
+      }
+      function crc32(bytes) {
+        let crc = -1;
+        for (const byte of bytes) {
+          crc ^= byte;
+          for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+        }
+        return (crc ^ -1) >>> 0;
+      }
+    </script>
+  </body>
+</html>
